@@ -149,6 +149,8 @@ footer{text-align:center;font-size:12px;color:var(--mut);margin-top:20px}
   </div>
   <div class="verdict" id="verdict"></div>
   <button class="btn alt" id="dl" disabled>Download .svg</button>
+  <button class="btn alt" id="dlx" disabled style="margin-top:8px">Download .xml</button>
+  <p class="hint">Isi file .svg dan .xml sama persis, hanya beda ekstensi. Pakai yang bisa dibaca Alight Motion di HP-mu.</p>
 </div>
 
 <div class="card" style="font-size:13px;color:var(--mut)">
@@ -221,6 +223,7 @@ function convert(){
   }
   s=s.replace(/<path[^>]*opacity="0"[^>]*\/>/g,"");
   if(!/viewBox=/.test(s)) s=s.replace("<svg ",`<svg viewBox="0 0 ${w} ${h}" `);
+  if(!/^<\?xml/.test(s)) s='<?xml version="1.0" encoding="UTF-8"?>\n'+s;
   return s;
 }
 
@@ -241,7 +244,7 @@ $("go").onclick=()=>{
       if(n<=3000){v.className="verdict ok";v.textContent="Aman. Hasil ini ringan dan cocok diimpor ke Alight Motion.";}
       else if(n<=10000){v.className="verdict warn";v.textContent="Cukup berat. Alight Motion mungkin lag. Coba pilih \"Logo / Simpel\" atau kurangi jumlah warna.";}
       else{v.className="verdict bad";v.textContent="Terlalu berat dan kemungkinan gagal diimpor. Pilih \"Logo / Simpel\" atau naikkan \"Kehalusan kurva\" dan \"Buang bintik kecil\".";}
-      $("dl").disabled=false;
+      $("dl").disabled=false;$("dlx").disabled=false;
     }catch(err){
       $("verdict").className="verdict bad";$("verdict").textContent="Gagal: "+err.message;
     }
@@ -249,11 +252,15 @@ $("go").onclick=()=>{
   },60);
 };
 
-$("dl").onclick=()=>{
+function save(ext,mime){
+  const url=URL.createObjectURL(new Blob([svgText],{type:mime}));
   const a=document.createElement("a");
-  a.href=outURL;a.download=fname+".svg";
+  a.href=url;a.download=fname+"."+ext;
   document.body.appendChild(a);a.click();a.remove();
-};
+  setTimeout(()=>URL.revokeObjectURL(url),4000);
+}
+$("dl").onclick=()=>save("svg","image/svg+xml");
+$("dlx").onclick=()=>save("xml","application/xml");
 </script>
 </body>
 </html>
