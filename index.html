@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image ke SVG untuk Alight Motion</title>
+<script src="https://cdn.jsdelivr.net/npm/imagetracerjs@1.2.6"></script>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--tx:#1c1e26;--mut:#6b7080;--ac:#5b5bf0;--bd:#dfe2ea}
+@media(prefers-color-scheme:dark){:root{--bg:#14151a;--card:#1e2027;--tx:#eceef4;--mut:#9aa0b4;--bd:#2f323d}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:16px;max-width:640px;margin-inline:auto}
+h1{font-size:20px;margin:4px 0 14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:14px}
+label{display:block;font-size:13px;margin:12px 0 4px;color:var(--mut)}
+label b{color:var(--tx);float:right}
+input[type=range]{width:100%}
+input[type=file]{width:100%}
+button{width:100%;padding:13px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-size:16px;margin-top:12px}
+button:disabled{opacity:.4}
+button.alt{background:transparent;color:var(--ac);border:1px solid var(--ac)}
+.prev{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.prev div{background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/16px 16px;border-radius:8px;overflow:hidden;min-height:90px}
+.prev img,.prev svg{width:100%;height:auto;display:block}
+small{color:var(--mut);display:block;margin-top:8px}
+#info{font-size:13px;color:var(--mut);margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Image ke SVG (Alight Motion)</h1>
+
+<div class="card">
+  <input type="file" id="file" accept="image/*">
+  <label>Jumlah warna <b id="vColors">8</b></label>
+  <input type="range" id="colors" min="2" max="24" value="8">
+  <label>Detail kurva (makin kecil makin detail) <b id="vDetail">1.0</b></label>
+  <input type="range" id="detail" min="0.1" max="5" step="0.1" value="1">
+  <label>Hapus titik kecil <b id="vOmit">8</b></label>
+  <input type="range" id="omit" min="0" max="60" value="8">
+  <label>Haluskan gambar (blur) <b id="vBlur">0</b></label>
+  <input type="range" id="blur" min="0" max="5" value="0">
+  <label>Ukuran maksimum (px) <b id="vSize">1000</b></label>
+  <input type="range" id="size" min="300" max="2000" step="100" value="1000">
+  <button id="go" disabled>Konversi</button>
+  <div id="info"></div>
+</div>
+
+<div class="card">
+  <div class="prev"><div id="orig"></div><div id="out"></div></div>
+  <button id="dl" class="alt" disabled>Download .svg</button>
+  <small>Tips: kalau Alight Motion lag, kurangi jumlah warna dan naikkan "Hapus titik kecil".</small>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let img=null,svgText="",name="gambar";
+[["colors","vColors"],["detail","vDetail"],["omit","vOmit"],["blur","vBlur"],["size","vSize"]]
+ .forEach(([a,b])=>$(a).oninput=()=>$(b).textContent=$(a).value);
+
+$("file").onchange=e=>{
+  const f=e.target.files[0]; if(!f)return;
+  name=f.name.replace(/\.[^.]+$/,"");
+  const url=URL.createObjectURL(f);
+  const i=new Image();
+  i.onload=()=>{img=i;$("go").disabled=false;
+    $("orig").innerHTML="";const p=new Image();p.src=url;$("orig").appendChild(p);
+    $("info").textContent=i.width+"x"+i.height+" px";};
+  i.src=url;
+};
+
+$("go").onclick=()=>{
+  if(!img)return;
+  $("go").disabled=true;$("info").textContent="Memproses...";
+  setTimeout(()=>{
+    try{
+      const max=+$("size").value;
+      const r=Math.min(1,max/Math.max(img.width,img.height));
+      const w=Math.round(img.width*r),h=Math.round(img.height*r);
+      const c=document.createElement("canvas");c.width=w;c.height=h;
+      const x=c.getContext("2d");x.drawImage(img,0,0,w,h);
+      const d=x.getImageData(0,0,w,h);
+      const t=+$("detail").value;
+      svgText=ImageTracer.imagedataToSVG(d,{
+        numberofcolors:+$("colors").value,
+        colorsampling:2,colorquantcycles:3,
+        ltres:t,qtres:t,
+        pathomit:+$("omit").value,
+        blurradius:+$("blur").value,blurdelta:20,
+        strokewidth:0,roundcoords:1,
+        viewbox:false,desc:false,scale:1
+      });
+      $("out").innerHTML=svgText;
+      const paths=(svgText.match(/<path/g)||[]).length;
+      $("info").textContent="Selesai: "+paths+" path, "+Math.round(svgText.length/1024)+" KB";
+      $("dl").disabled=false;
+    }catch(err){$("info").textContent="Gagal: "+err.message;}
+    $("go").disabled=false;
+  },50);
+};
+
+$("dl").onclick=()=>{
+  const b=new Blob([svgText],{type:"image/svg+xml"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(b);a.download=name+".svg";
+  document.body.appendChild(a);a.click();a.remove();
+};
+</script>
+</body>
+</html>
