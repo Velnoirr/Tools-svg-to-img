@@ -165,6 +165,8 @@ select,input[type=number]{width:100%;padding:11px 12px;border-radius:12px;border
             <option value="C">C · contour</option>
           </select></div>
       </div>
+      <div class="field"><label>Pisah tiap bagian jadi layer sendiri</label>
+        <select id="split"><option value="1">Ya (disarankan)</option><option value="0">Tidak, gabung per warna</option></select></div>
       <div class="field"><label>Muncul bertahap <b><span id="vs">0</span> ms</b></label>
         <input id="stagger" type="range" min="0" max="300" step="10" value="0"></div>
     </div>
@@ -260,6 +262,14 @@ function splitSub(cmds){ // pecah per subpath (tiap M)
   for(const c of cmds){ if(c[0]==='M'){cur=[c];subs.push(cur);} else if(cur) cur.push(c); }
   return subs;
 }
+function subPts(sub){const p=[];for(const c of sub){
+  if(c[0]==='M'||c[0]==='L') p.push([c[1],c[2]]); else if(c[0]==='C') p.push([c[5],c[6]]);}return p;}
+function subArea(sub){const p=subPts(sub);let a=0;
+  for(let i=0;i<p.length;i++){const q=p[(i+1)%p.length];a+=p[i][0]*q[1]-q[0]*p[i][1];}return a/2;}
+function subBBox(sub){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(const c of sub){for(let i=1;i<c.length;i+=2){const x=c[i],y=c[i+1];
+    if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}}
+  return [x0,y0,x1,y1];}
 function attr(tag,name){
   const m=tag.match(new RegExp('\\s'+name+'\\s*=\\s*"([^"]*)"'));return m?m[1]:null;
 }
@@ -267,7 +277,7 @@ function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').repl
 
 // svgText -> {xml, count, warn}
 function svgToAM(svgText,opt){
-  opt=Object.assign({cw:1080,ch:1080,mode:'A',stagger:0,skipBg:null,title:'VectorForge'},opt);
+  opt=Object.assign({cw:1080,ch:1080,mode:'A',stagger:0,skipBg:null,split:false,cover:false,title:'VectorForge'},opt);
   const root=svgText.match(/<svg\b[^>]*>/i);
   let w=0,h=0;
   if(root){
@@ -281,6 +291,7 @@ function svgToAM(svgText,opt){
   const cx=w/2,cy=h/2;
   const tags=svgText.match(/<path\b[^>]*>/gi)||[];
   const shapes=[];let warn=[];
+  const near=(a,b)=>Math.abs(a[0]-b[0])<10&&Math.abs(a[1]-b[1])<10&&Math.abs(a[2]-b[2])<10;
   for(const tg of tags){
     const d=attr(tg,'d'); if(!d) continue;
     const fill=attr(tg,'fill'); if(fill==='none') continue;
@@ -289,12 +300,35 @@ function svgToAM(svgText,opt){
     if(op!==null) col[3]*=parseFloat(op);
     if(fo!==null) col[3]*=parseFloat(fo);
     if(col[3]<=0) continue;
-    if(opt.skipBg && Math.abs(col[0]-opt.skipBg[0])<10 && Math.abs(col[1]-opt.skipBg[1])<10 && Math.abs(col[2]-opt.skipBg[2])<10) continue;
     const cmds=parseD(d);
     if(cmds.warnA && !warn.includes('Arc (A) diaproksimasi jadi garis')) warn.push('Arc (A) diaproksimasi jadi garis');
     if(!cmds.length) continue;
-    shapes.push({col,cmds});
+    // latar: hanya region warna latar yang membentang selebar gambar (bukan isi kotak di dalam)
+    const isBg=sb=>{ if(!opt.skipBg||!near(col,opt.skipBg)) return false;
+      const b=subBBox(sb); return (b[2]-b[0])>=0.96*w && (b[3]-b[1])>=0.96*h; };
+    if(!opt.split){
+      if(isBg(splitSub(cmds)[0]||[])) continue;
+      shapes.push({col,cmds,area:0}); continue;
+    }
+    // pisah: tiap bagian jadi shape sendiri
+    const subs=splitSub(cmds);
+    const ar=subs.map(subArea);
+    const s0=Math.sign(ar[0])||1;
+    const outers=[],holes=[];
+    subs.forEach((sb,i)=>{const o={sb,a:Math.abs(ar[i]),bb:subBBox(sb),holes:[]};
+      (Math.sign(ar[i])===s0||ar[i]===0?outers:holes).push(o);});
+    if(!opt.cover){ // lubang dipertahankan, ditempel ke bagian induknya
+      holes.forEach(hh=>{let best=null;
+        outers.forEach(o=>{if(hh.bb[0]>=o.bb[0]-1&&hh.bb[1]>=o.bb[1]-1&&hh.bb[2]<=o.bb[2]+1&&hh.bb[3]<=o.bb[3]+1&&(!best||o.a<best.a)) best=o;});
+        (best||outers[0]).holes.push(hh.sb);});
+    }
+    outers.forEach(o=>{
+      if(isBg(o.sb)) return;
+      shapes.push({col,cmds:opt.cover?o.sb:o.sb.concat(...o.holes),area:o.a});
+    });
   }
+  // mode cover: lubang dibuang karena sudah tertutup bagian lain; urut besar -> kecil
+  if(opt.split&&opt.cover) shapes.sort((a,b)=>b.area-a.area);
   const n=shapes.length;
   shapes.forEach(sh=>{sh.d=cmdsToD(sh.cmds,cx,cy,s);});
   const total=Math.max(2015,(n-1)*opt.stagger+1000);
@@ -333,7 +367,7 @@ if(typeof module!=='undefined') module.exports={svgToAM,parseD,cmdsToD};
 /* ===== UI ===== */
 if(typeof document!=='undefined'){
 const $=id=>document.getElementById(id);
-const S={photo:null,svg:null,base:'hasil',res:null,busy:false};
+const S={photo:null,svg:null,base:'hasil',res:null,busy:false,bgRgb:null,cover:false};
 const wait=()=>new Promise(r=>setTimeout(r,40));
 const baseName=f=>f.name.replace(/\.[^.]+$/,'');
 function dl(text,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();}
@@ -376,12 +410,8 @@ async function traceFile(file,o){
   const imgd=g.getImageData(0,0,c.width,c.height);
   let svg=ImageTracer.imagedataToSVG(imgd,{numberofcolors:o.colors,ltres:o.detail,qtres:o.detail,
     pathomit:o.omit,colorsampling:2,strokewidth:0,roundcoords:2,viewbox:true,desc:false});
-  if(o.bg){
-    const bg=[imgd.data[0],imgd.data[1],imgd.data[2]];
-    svg=svg.replace(/<path\b[^>]*>/gi,tag=>{
-      const f=parseColor(attr(tag,'fill'));
-      return (f&&Math.abs(f[0]-bg[0])<10&&Math.abs(f[1]-bg[1])<10&&Math.abs(f[2]-bg[2])<10)?'':tag;});
-  }
+  S.bgRgb=o.bg?[imgd.data[0],imgd.data[1],imgd.data[2]]:null;
+  S.cover=true;
   return svg;
 }
 function opts1(){
@@ -411,7 +441,7 @@ $('fileSvg').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   e.target.value='';
   resetFrom(1);S.photo=null;$('drop1').classList.remove('has');$('thumb').removeAttribute('src');
-  S.svg=await f.text();S.base=baseName(f);
+  S.svg=await f.text();S.base=baseName(f);S.bgRgb=null;S.cover=false;
   $('pvImg1').src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(S.svg);$('pv1').style.display='block';
   setState(1,'done','SVG dimuat: '+f.name,'ok');$('dlSvg').classList.add('hide');
   lock(2,false);
@@ -425,15 +455,15 @@ function fitCanvas(svg){
   return r>1.3?[1920,1080]:(r<0.77?[1080,1920]:[1080,1080]);
 }
 function opts2(){
-  if($('auto2').checked) return {canvas:'fit',mode:'A',stagger:0};
-  return {canvas:$('canvas').value,mode:$('mode').value,stagger:+$('stagger').value||0};
+  if($('auto2').checked) return {canvas:'fit',mode:'A',stagger:0,split:true};
+  return {canvas:$('canvas').value,mode:$('mode').value,stagger:+$('stagger').value||0,split:$('split').value==='1'};
 }
 function makeXml(modeOverride){
   const o=opts2();let cw,ch;
   if(o.canvas==='fit')[cw,ch]=fitCanvas(S.svg);
   else if(o.canvas.includes('x'))[cw,ch]=o.canvas.split('x').map(Number);
   else cw=ch=+o.canvas;
-  return svgToAM(S.svg,{cw,ch,mode:modeOverride||o.mode,stagger:o.stagger,title:S.base});
+  return svgToAM(S.svg,{cw,ch,mode:modeOverride||o.mode,stagger:o.stagger,split:o.split,cover:S.cover,skipBg:S.bgRgb,title:S.base});
 }
 $('run2').onclick=run2;
 async function run2(){
